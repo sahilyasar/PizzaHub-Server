@@ -65,12 +65,6 @@ function menuQuery(query) {
   return filter;
 }
 
-function orderDetails(order) {
-  const timeline = [{ status: "pending", at: order.createdAt }];
-  if (order.status !== "pending") timeline.push({ status: order.status, at: order.updatedAt ?? null });
-  return { ...order, timeline };
-}
-
 function imageUrl(value, imgbbOnly = false) {
   if (typeof value !== "string" || value.length > 2048) return false;
   try {
@@ -302,7 +296,7 @@ app.get("/api/customer/orders", async (req, res) => {
 app.get("/api/customer/orders/:id", async (req, res) => {
   const order = await orders.findOne({ _id: id(req.params.id), customerId: userId(req.userId) });
   if (!order) fail(404, "Order not found.");
-  res.json(orderDetails((await withVendor([order]))[0]));
+  res.json((await withVendor([order]))[0]);
 });
 app.post("/api/customer/orders", async (req, res) => {
   const itemId = id(req.body.itemId);
@@ -346,7 +340,7 @@ app.get("/api/vendor/orders", async (req, res) => {
 app.get("/api/vendor/orders/:id", async (req, res) => {
   const order = await orders.findOne({ _id: id(req.params.id), vendorId: userId(req.userId) });
   if (!order) fail(404, "Order not found.");
-  res.json(orderDetails(order));
+  res.json(order);
 });
 async function updateOrder(req, res, ownerField, status) {
   const filter = { _id: id(req.params.id), [ownerField]: userId(req.userId) };
