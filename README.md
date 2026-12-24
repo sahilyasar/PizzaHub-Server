@@ -16,12 +16,10 @@ All Express routes below are under `/api`. Send JSON objects for `POST` and `PAT
 | Access | Routes |
 | --- | --- |
 | Public | `GET /menu` |
-| Any signed-in role | `GET /menu/:id`, `GET/PATCH /profile` (alias `/me`), `GET /overview` |
-| Customer | `GET /customer/overview`, `GET/POST /customer/orders`, `GET /customer/orders/:id`, `PATCH /customer/orders/:id/cancel`, `GET /customer/favorites`, `PATCH /customer/favorites/:id` |
-| Vendor | `GET /vendor/overview`, `GET/POST /vendor/items`, `GET/PATCH/DELETE /vendor/items/:id`, `PATCH /vendor/items/:id/availability`, `GET /vendor/orders`, `GET/PATCH /vendor/orders/:id`, `GET /vendor/subscription`, `POST /vendor/subscription/checkout`, `POST /vendor/subscription/cancel` |
-| Admin | `GET /admin/overview`, `GET /admin/users`, `GET /admin/users/:id`, `PATCH /admin/users/:id/block`, `GET /admin/items`, `GET/PATCH/DELETE /admin/items/:id`, `GET /admin/transactions` |
-
-Vendor and admin menu routes also have `/vendor/menu` and `/admin/menu` equivalents; use `PATCH /admin/menu/:id/status` to moderate an item. Use `PATCH /vendor/orders/:id/status` as an alias for the vendor order update.
+| Any signed-in role | `GET /menu/:id`, `GET/PATCH /profile`, `GET /overview` |
+| Customer | `GET/POST /customer/orders`, `GET /customer/orders/:id`, `PATCH /customer/orders/:id/cancel`, `GET /customer/favorites`, `PATCH /customer/favorites/:id` |
+| Vendor | `GET/POST /vendor/items`, `GET/PATCH/DELETE /vendor/items/:id`, `PATCH /vendor/items/:id/availability`, `GET /vendor/orders`, `GET/PATCH /vendor/orders/:id`, `GET /vendor/subscription`, `POST /vendor/subscription/checkout`, `POST /vendor/subscription/cancel` |
+| Admin | `GET /admin/users`, `GET /admin/users/:id`, `PATCH /admin/users/:id/block`, `GET /admin/items`, `GET/PATCH/DELETE /admin/items/:id`, `GET /admin/transactions` |
 
 ### Stripe Premium
 
