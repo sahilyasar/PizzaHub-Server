@@ -18,10 +18,14 @@ All Express routes below are under `/api`. Send JSON objects for `POST` and `PAT
 | Public | `GET /menu` |
 | Any signed-in role | `GET /menu/:id`, `GET/PATCH /profile` (alias `/me`), `GET /overview` |
 | Customer | `GET /customer/overview`, `GET/POST /customer/orders`, `GET /customer/orders/:id`, `PATCH /customer/orders/:id/cancel`, `GET /customer/favorites`, `PATCH /customer/favorites/:id` |
-| Vendor | `GET /vendor/overview`, `GET/POST /vendor/items`, `GET/PATCH/DELETE /vendor/items/:id`, `PATCH /vendor/items/:id/availability`, `GET /vendor/orders`, `GET/PATCH /vendor/orders/:id`, `GET /vendor/subscription` |
+| Vendor | `GET /vendor/overview`, `GET/POST /vendor/items`, `GET/PATCH/DELETE /vendor/items/:id`, `PATCH /vendor/items/:id/availability`, `GET /vendor/orders`, `GET/PATCH /vendor/orders/:id`, `GET /vendor/subscription`, `POST /vendor/subscription/checkout`, `POST /vendor/subscription/cancel` |
 | Admin | `GET /admin/overview`, `GET /admin/users`, `GET /admin/users/:id`, `PATCH /admin/users/:id/block`, `GET /admin/items`, `GET/PATCH/DELETE /admin/items/:id`, `GET /admin/transactions` |
 
-Vendor and admin menu routes also have `/vendor/menu` and `/admin/menu` equivalents; use `PATCH /admin/menu/:id/status` to moderate an item. Use `PATCH /vendor/orders/:id/status` as an alias for the vendor order update. Subscription status and transaction history are read-only while Stripe is deferred.
+Vendor and admin menu routes also have `/vendor/menu` and `/admin/menu` equivalents; use `PATCH /admin/menu/:id/status` to moderate an item. Use `PATCH /vendor/orders/:id/status` as an alias for the vendor order update.
+
+### Stripe Premium
+
+Set `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID` (a recurring price), and `STRIPE_WEBHOOK_SECRET` in the Express environment to enable Checkout. Point Stripe at `POST /api/stripe/webhook` and subscribe to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`, `customer.subscription.updated`, and `customer.subscription.deleted`. Premium is activated after a signed, paid Checkout event. Cancelling renewal keeps access until the end of the billing period.
 
 ### Search and sorting
 

@@ -3,6 +3,7 @@ import 'dotenv/config';
 import { MongoClient, ObjectId } from "mongodb";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import cors from "cors";
+import { stripeRoutes } from "./payments.js";
 const app = express();
 const PORT = process.env.PORT || 8000;
 
@@ -26,6 +27,8 @@ const mongoClient = await connectToMongoDB();
 
 const db = mongoClient.db("PizzaHub");
 
+const stripe = stripeRoutes(db, mongoClient, authOrigin, { fail, isPremium });
+app.post("/api/stripe/webhook", express.raw({ type: "application/json" }), stripe.webhook);
 app.use(express.json());
 
 app.get("/", (req, res) => {
@@ -268,7 +271,7 @@ app.patch(["/api/vendor/items/:id", "/api/vendor/menu/:id"], only("vendor"), asy
   const item = await items.findOne(filter);
   if (!item) fail(404, "Menu item not found.");
   const result = await items.updateOne(filter, {
-    $set: { ...readItem({ ...item, ...req.body }, item.images), status: "pending", active: false },
+    $set: { ...readItem({ ...item, ...req.body, images: req.body.images }, item.images), status: "pending", active: false },
   });
   if (!result.matchedCount) fail(404, "Menu item not found.");
   res.json({ message: "Changes submitted for review." });
@@ -380,9 +383,11 @@ app.get("/api/vendor/subscription", only("vendor"), async (req, res) => {
     plan: premium ? "Premium" : "Free",
     activeItems: await items.countDocuments({ ...active, vendorId: userId(req.userId) }),
     expiresAt: premium ? req.user.subscriptionExpiresAt : null,
-    checkoutEnabled: false,
+    checkoutEnabled: stripe.enabled,
   });
 });
+app.post("/api/vendor/subscription/checkout", only("vendor"), stripe.checkout);
+app.post("/api/vendor/subscription/cancel", only("vendor"), stripe.cancel);
 
 // Admin management
 app.get("/api/admin/users", only("admin"), async (req, res) => {
