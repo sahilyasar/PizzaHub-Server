@@ -6,6 +6,7 @@ const app = express();
 const PORT = 8000;
 
 app.use(cors());
+app.use(express.json());
 
 const client = new MongoClient(process.env.MONGODB_URI);
 
@@ -19,7 +20,11 @@ export async function connectToMongoDB() {
   }
 }
 
-connectToMongoDB();
+const MongoClient = await connectToMongoDB();
+
+const db = MongoClient.db("PizzaHub");
+
+
 
 //http://localhost:8000
 
