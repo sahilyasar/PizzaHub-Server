@@ -10,21 +10,8 @@ const PORT = process.env.PORT || 8000;
 const authOrigin = new URL(process.env.BETTER_AUTH_URL || "http://localhost:3000").origin;
 app.use(cors({ origin: authOrigin, exposedHeaders: ["X-Total-Count"] }));
 
-const client = new MongoClient(process.env.MONGODB_URI);
-
-export async function connectToMongoDB() {
-  try {
-    await client.connect();
-    console.log("You successfully connected to MongoDB!");
-    return client;
-  } catch (err) {
-    console.dir(err);
-    throw err;
-  }
-}
-
-const mongoClient = await connectToMongoDB();
-
+const mongoClient = new MongoClient(process.env.MONGODB_URI);
+await mongoClient.connect();
 const db = mongoClient.db("PizzaHub");
 
 const stripe = stripeRoutes(db, mongoClient, authOrigin, { fail, isPremium });
@@ -219,6 +206,9 @@ app.use("/api", (req, res, next) => {
   }
   next();
 });
+app.use("/api/customer", only("customer"));
+app.use("/api/vendor", only("vendor"));
+app.use("/api/admin", only("admin"));
 
 app.get("/api/menu/:id", async (req, res) => {
   const item = await items.findOne({ ...active, _id: id(req.params.id) });
@@ -253,20 +243,20 @@ app.patch(["/api/profile", "/api/me"], async (req, res) => {
 });
 
 // Vendor menu
-app.get(["/api/vendor/items", "/api/vendor/menu"], only("vendor"), async (req, res) => {
+app.get(["/api/vendor/items", "/api/vendor/menu"], async (req, res) => {
   res.json(await items.find({ vendorId: userId(req.userId) }).sort({ createdAt: -1 }).toArray());
 });
-app.get(["/api/vendor/items/:id", "/api/vendor/menu/:id"], only("vendor"), async (req, res) => {
+app.get(["/api/vendor/items/:id", "/api/vendor/menu/:id"], async (req, res) => {
   const item = await items.findOne({ _id: id(req.params.id), vendorId: userId(req.userId) });
   if (!item) fail(404, "Menu item not found.");
   res.json(item);
 });
-app.post(["/api/vendor/items", "/api/vendor/menu"], only("vendor"), async (req, res) => {
+app.post(["/api/vendor/items", "/api/vendor/menu"], async (req, res) => {
   const item = { ...readItem(req.body), vendorId: req.userId, status: "pending", active: false, createdAt: new Date() };
   const result = await items.insertOne(item);
   res.status(201).json({ id: result.insertedId });
 });
-app.patch(["/api/vendor/items/:id", "/api/vendor/menu/:id"], only("vendor"), async (req, res) => {
+app.patch(["/api/vendor/items/:id", "/api/vendor/menu/:id"], async (req, res) => {
   const filter = { _id: id(req.params.id), vendorId: userId(req.userId) };
   const item = await items.findOne(filter);
   if (!item) fail(404, "Menu item not found.");
@@ -276,27 +266,27 @@ app.patch(["/api/vendor/items/:id", "/api/vendor/menu/:id"], only("vendor"), asy
   if (!result.matchedCount) fail(404, "Menu item not found.");
   res.json({ message: "Changes submitted for review." });
 });
-app.patch(["/api/vendor/items/:id/availability", "/api/vendor/menu/:id/availability"], only("vendor"), async (req, res) => {
+app.patch(["/api/vendor/items/:id/availability", "/api/vendor/menu/:id/availability"], async (req, res) => {
   const item = await items.findOne({ _id: id(req.params.id), vendorId: userId(req.userId) });
   if (!item) fail(404, "Menu item not found.");
   if (typeof req.body.active !== "boolean") fail(400, "Choose an availability status.");
   await publishItem(item, req.body.active ? "approved" : "inactive", true);
   res.json({ message: "Availability updated." });
 });
-app.delete(["/api/vendor/items/:id", "/api/vendor/menu/:id"], only("vendor"), async (req, res) => {
+app.delete(["/api/vendor/items/:id", "/api/vendor/menu/:id"], async (req, res) => {
   const result = await items.deleteOne({ _id: id(req.params.id), vendorId: userId(req.userId) });
   if (!result.deletedCount) fail(404, "Menu item not found.");
   res.json({ message: "Menu item deleted." });
 });
 
 // Customer favorites and orders
-app.get("/api/customer/favorites", only("customer"), async (req, res) => {
+app.get("/api/customer/favorites", async (req, res) => {
   const saved = req.user.favoriteItemIds || [];
   const menu = await withVendor(await items.find(active).sort({ createdAt: -1 }).limit(100).toArray());
   const favorites = await withVendor(await items.find({ ...active, _id: { $in: saved } }).toArray());
   res.json({ favorites, menu });
 });
-app.patch("/api/customer/favorites/:id", only("customer"), async (req, res) => {
+app.patch("/api/customer/favorites/:id", async (req, res) => {
   const itemId = id(req.params.id);
   if (typeof req.body.saved !== "boolean") fail(400, "Choose whether to save this item.");
   if (req.body.saved && !await items.findOne({ _id: itemId, ...active })) fail(404, "Menu item not found.");
@@ -306,15 +296,15 @@ app.patch("/api/customer/favorites/:id", only("customer"), async (req, res) => {
   res.json({ message: req.body.saved ? "Saved to favorites." : "Removed from favorites." });
 });
 
-app.get("/api/customer/orders", only("customer"), async (req, res) => {
+app.get("/api/customer/orders", async (req, res) => {
   res.json(await withVendor(await orders.find({ customerId: userId(req.userId) }).sort({ createdAt: -1 }).toArray()));
 });
-app.get("/api/customer/orders/:id", only("customer"), async (req, res) => {
+app.get("/api/customer/orders/:id", async (req, res) => {
   const order = await orders.findOne({ _id: id(req.params.id), customerId: userId(req.userId) });
   if (!order) fail(404, "Order not found.");
   res.json(orderDetails((await withVendor([order]))[0]));
 });
-app.post("/api/customer/orders", only("customer"), async (req, res) => {
+app.post("/api/customer/orders", async (req, res) => {
   const itemId = id(req.body.itemId);
   const deliveryDate = typeof req.body.deliveryDate === "string" ? req.body.deliveryDate : "";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(deliveryDate)) fail(400, "Enter a valid delivery date.");
@@ -350,10 +340,10 @@ app.post("/api/customer/orders", only("customer"), async (req, res) => {
   }));
   res.status(201).json({ id: orderId, message: "Order placed." });
 });
-app.get("/api/vendor/orders", only("vendor"), async (req, res) => {
+app.get("/api/vendor/orders", async (req, res) => {
   res.json(await orders.find({ vendorId: userId(req.userId) }).sort({ createdAt: -1 }).toArray());
 });
-app.get("/api/vendor/orders/:id", only("vendor"), async (req, res) => {
+app.get("/api/vendor/orders/:id", async (req, res) => {
   const order = await orders.findOne({ _id: id(req.params.id), vendorId: userId(req.userId) });
   if (!order) fail(404, "Order not found.");
   res.json(orderDetails(order));
@@ -369,15 +359,15 @@ async function updateOrder(req, res, ownerField, status) {
   }
   res.json({ message: `Order ${status}.` });
 }
-app.patch("/api/customer/orders/:id/cancel", only("customer"), async (req, res) => {
+app.patch("/api/customer/orders/:id/cancel", async (req, res) => {
   await updateOrder(req, res, "customerId", "cancelled");
 });
-app.patch(["/api/vendor/orders/:id", "/api/vendor/orders/:id/status"], only("vendor"), async (req, res) => {
+app.patch(["/api/vendor/orders/:id", "/api/vendor/orders/:id/status"], async (req, res) => {
   if (!["accepted", "rejected"].includes(req.body.status)) fail(400, "Choose Accept or Reject.");
   await updateOrder(req, res, "vendorId", req.body.status);
 });
 
-app.get("/api/vendor/subscription", only("vendor"), async (req, res) => {
+app.get("/api/vendor/subscription", async (req, res) => {
   const premium = isPremium(req.user);
   res.json({
     plan: premium ? "Premium" : "Free",
@@ -386,11 +376,11 @@ app.get("/api/vendor/subscription", only("vendor"), async (req, res) => {
     checkoutEnabled: stripe.enabled,
   });
 });
-app.post("/api/vendor/subscription/checkout", only("vendor"), stripe.checkout);
-app.post("/api/vendor/subscription/cancel", only("vendor"), stripe.cancel);
+app.post("/api/vendor/subscription/checkout", stripe.checkout);
+app.post("/api/vendor/subscription/cancel", stripe.cancel);
 
 // Admin management
-app.get("/api/admin/users", only("admin"), async (req, res) => {
+app.get("/api/admin/users", async (req, res) => {
   const filter = {};
   const { role } = req.query;
   if (role !== undefined) {
@@ -401,12 +391,12 @@ app.get("/api/admin/users", only("admin"), async (req, res) => {
   if (search) filter.$or = [{ name: literalSearch(search) }, { email: literalSearch(search) }];
   res.json(await users.find(filter, { projection: userFields }).sort({ createdAt: -1 }).toArray());
 });
-app.get("/api/admin/users/:id", only("admin"), async (req, res) => {
+app.get("/api/admin/users/:id", async (req, res) => {
   const user = await users.findOne({ _id: userId(req.params.id) }, { projection: userFields });
   if (!user) fail(404, "Account not found.");
   res.json(user);
 });
-app.patch("/api/admin/users/:id/block", only("admin"), async (req, res) => {
+app.patch("/api/admin/users/:id/block", async (req, res) => {
   const { isBlocked } = req.body;
   if (typeof isBlocked !== "boolean") fail(400, "Choose whether to block the user.");
   const result = await users.updateOne(
@@ -416,7 +406,7 @@ app.patch("/api/admin/users/:id/block", only("admin"), async (req, res) => {
   if (!result.matchedCount) fail(404, "Customer or vendor account not found.");
   res.json({ message: isBlocked ? "Account blocked." : "Account unblocked." });
 });
-app.get(["/api/admin/items", "/api/admin/menu"], only("admin"), async (req, res) => {
+app.get(["/api/admin/items", "/api/admin/menu"], async (req, res) => {
   const filter = menuQuery(req.query);
   const { status } = req.query;
   if (status !== undefined) {
@@ -425,12 +415,12 @@ app.get(["/api/admin/items", "/api/admin/menu"], only("admin"), async (req, res)
   }
   res.json(await withVendor(await items.find(filter).sort({ createdAt: -1 }).toArray()));
 });
-app.get(["/api/admin/items/:id", "/api/admin/menu/:id"], only("admin"), async (req, res) => {
+app.get(["/api/admin/items/:id", "/api/admin/menu/:id"], async (req, res) => {
   const item = await items.findOne({ _id: id(req.params.id) });
   if (!item) fail(404, "Menu item not found.");
   res.json((await withVendor([item]))[0]);
 });
-app.patch(["/api/admin/items/:id", "/api/admin/menu/:id/status"], only("admin"), async (req, res) => {
+app.patch(["/api/admin/items/:id", "/api/admin/menu/:id/status"], async (req, res) => {
   const { status } = req.body;
   if (!statuses.includes(status) || status === "pending") fail(400, "Choose an approval status.");
   const item = await items.findOne({ _id: id(req.params.id) });
@@ -438,12 +428,12 @@ app.patch(["/api/admin/items/:id", "/api/admin/menu/:id/status"], only("admin"),
   await publishItem(item, status);
   res.json({ message: `Item marked ${status}.` });
 });
-app.delete(["/api/admin/items/:id", "/api/admin/menu/:id"], only("admin"), async (req, res) => {
+app.delete(["/api/admin/items/:id", "/api/admin/menu/:id"], async (req, res) => {
   const result = await items.deleteOne({ _id: id(req.params.id) });
   if (!result.deletedCount) fail(404, "Menu item not found.");
   res.json({ message: "Menu item deleted." });
 });
-app.get("/api/admin/transactions", only("admin"), async (req, res) => {
+app.get("/api/admin/transactions", async (req, res) => {
   const projection = { vendorId: 1, plan: 1, amount: 1, currency: 1, status: 1, createdAt: 1 };
   res.json(await withVendor(await transactions.find({}, { projection }).sort({ createdAt: -1 }).toArray()));
 });
@@ -492,9 +482,7 @@ async function overview(req, res) {
 }
 
 app.get("/api/overview", overview);
-app.get("/api/customer/overview", only("customer"), overview);
-app.get("/api/vendor/overview", only("vendor"), overview);
-app.get("/api/admin/overview", only("admin"), overview);
+app.get(["/api/customer/overview", "/api/vendor/overview", "/api/admin/overview"], overview);
 
 app.use("/api", (req, res) => res.status(404).json({ message: "API endpoint not found." }));
 
