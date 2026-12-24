@@ -27,6 +27,8 @@ Vendor and admin menu routes also have `/vendor/menu` and `/admin/menu` equivale
 
 Set `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID` (a recurring price), and `STRIPE_WEBHOOK_SECRET` in the Express environment to enable Checkout. Point Stripe at `POST /api/stripe/webhook` and subscribe to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`, `customer.subscription.updated`, and `customer.subscription.deleted`. Premium is activated after a signed, paid Checkout event. Cancelling renewal keeps access until the end of the billing period.
 
+The dashboard overview returns `activityStart` and activity counts keyed by UTC date (`YYYY-MM-DD`). Dates with no activity are omitted; the client fills their counts with zero. Order details return status and timestamps. Subscription responses use the plan values `free` and `premium`.
+
 ### Search and sorting
 
 `GET /api/menu?search=margherita&location=Dhanmondi&sort=price-asc&page=1&limit=12` returns a page of approved, active items and an `X-Total-Count` header. `search` matches the item name, `location` matches the area or city, and `category` matches the stored category name. Sort by `price-asc`, `price-desc`, or `newest`. `featured=true` prioritizes restaurants with current Premium access and defaults to six items per page. Admin user search accepts `search` and `role`; admin item search accepts `search`, `category`, `location`, and `status`.

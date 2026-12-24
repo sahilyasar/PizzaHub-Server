@@ -364,7 +364,7 @@ app.patch(["/api/vendor/orders/:id", "/api/vendor/orders/:id/status"], async (re
 app.get("/api/vendor/subscription", async (req, res) => {
   const premium = isPremium(req.user);
   res.json({
-    plan: premium ? "Premium" : "Free",
+    plan: premium ? "premium" : "free",
     activeItems: await items.countDocuments({ ...active, vendorId: userId(req.userId) }),
     expiresAt: premium ? req.user.subscriptionExpiresAt : null,
     checkoutEnabled: stripe.enabled,
@@ -436,21 +436,19 @@ async function overview(req, res) {
   const user = req.user;
   const week = new Date();
   week.setUTCHours(0, 0, 0, 0);
+  const today = week.toISOString().slice(0, 10);
   week.setUTCDate(week.getUTCDate() - 6);
+  const activityStart = week.toISOString().slice(0, 10);
   function countsByDay(list) {
-    const counts = new Map();
+    const counts = {};
     for (const { createdAt } of list) {
       const date = new Date(createdAt);
-      if (!Number.isFinite(date.getTime())) continue;
+      if (!Number.isFinite(date.getTime()) || date < week) continue;
       const key = date.toISOString().slice(0, 10);
-      counts.set(key, (counts.get(key) || 0) + 1);
+      if (key > today) continue;
+      counts[key] = (counts[key] ?? 0) + 1;
     }
-    return Array.from({ length: 7 }, (_, index) => {
-      const day = new Date(week);
-      day.setUTCDate(day.getUTCDate() + index);
-      const date = day.toISOString().slice(0, 10);
-      return { label: day.toLocaleDateString("en", { weekday: "short", timeZone: "UTC" }), count: counts.get(date) || 0 };
-    });
+    return counts;
   }
   if (user.role === "admin") {
     const [all, vendors, customers, itemCount, pending, paid, recent, menuActivity, paymentActivity] = await Promise.all([
@@ -460,7 +458,7 @@ async function overview(req, res) {
       items.find({ createdAt: { $gte: week } }).toArray(),
       transactions.find({ createdAt: { $gte: week } }).toArray(),
     ]);
-    return res.json({ stats: [all, vendors, customers, itemCount, pending, paid], recent: await withVendor(recent), activity: countsByDay(menuActivity), secondActivity: countsByDay(paymentActivity) });
+    return res.json({ stats: [all, vendors, customers, itemCount, pending, paid], recent: await withVendor(recent), activityStart, activity: countsByDay(menuActivity), secondActivity: countsByDay(paymentActivity) });
   }
   if (!["customer", "vendor"].includes(user.role)) fail(403, "Dashboard access is not available.");
   const vendor = user.role === "vendor";
@@ -472,7 +470,7 @@ async function overview(req, res) {
   if (vendor) {
     stats = [await items.countDocuments(own), await items.countDocuments({ ...active, ...own }), pending.length, accepted.length];
   }
-  res.json({ stats, recent: await withVendor(all.slice(0, 5)), activity: countsByDay(all.filter((order) => new Date(order.createdAt) >= week)), plan: vendor ? (isPremium(user) ? "Premium" : "Free") : undefined, pending: pending[0] });
+  res.json({ stats, recent: await withVendor(all.slice(0, 5)), activityStart, activity: countsByDay(all), plan: vendor ? (isPremium(user) ? "premium" : "free") : undefined, pending: pending[0] });
 }
 
 app.get("/api/overview", overview);
