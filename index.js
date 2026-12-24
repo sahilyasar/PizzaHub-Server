@@ -1,7 +1,8 @@
 import express from "express";
 import 'dotenv/config';
 import { MongoClient } from 'mongodb';
-
+import cors from "cors";
+import { createRemoteJWKSet } from "jose";
 const app = express();
 const PORT = 8000;
 
@@ -20,9 +21,9 @@ export async function connectToMongoDB() {
   }
 }
 
-const MongoClient = await connectToMongoDB();
+const mongoClient = await connectToMongoDB();
 
-const db = MongoClient.db("PizzaHub");
+const db = mongoClient.db("PizzaHub");
 
 
 
