@@ -31,7 +31,9 @@ The dashboard overview returns `activityStart` and activity counts keyed by UTC 
 
 ### Search and sorting
 
-`GET /api/menu?search=margherita&location=Dhanmondi&sort=price-asc&page=1&limit=12` returns a page of approved, active items and an `X-Total-Count` header. `search` matches the item name, `location` matches the area or city, and `category` matches the stored category name. Sort by `price-asc`, `price-desc`, or `newest`. `featured=true` prioritizes restaurants with current Premium access and defaults to six items per page. Admin user search accepts `search` and `role`; admin item search accepts `search`, `category`, `location`, and `status`.
+`GET /api/menu?search=margherita&location=Dhanmondi&sort=price-asc&page=1&limit=12` returns a page of approved, active items and an `X-Total-Count` header. `search` matches the item name, `location` matches the area or city, and `category` matches the stored category name. Sort by `price-asc`, `price-desc`, or `newest`. `featured=true` prioritizes restaurants with current Premium access and defaults to six items per page.
+
+The admin dashboard searches and filters the user and menu lists in the browser.
 
 ### JWT verification
 

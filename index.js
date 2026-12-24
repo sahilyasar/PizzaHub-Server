@@ -29,7 +29,6 @@ const categories = [
   "Specialty / gourmet", "Sides & appetizers", "Beverages & desserts",
 ];
 const statuses = ["pending", "approved", "rejected", "inactive"];
-const userRoles = ["customer", "vendor", "admin"];
 const userFields = { name: 1, email: 1, role: 1, image: 1, isBlocked: 1, businessName: 1, subscriptionPlan: 1, createdAt: 1 };
 
 function fail(status, message) {
@@ -382,15 +381,7 @@ app.post("/api/vendor/subscription/cancel", stripe.cancel);
 
 // Admin routes
 app.get("/api/admin/users", async (req, res) => {
-  const filter = {};
-  const { role } = req.query;
-  if (role !== undefined) {
-    if (!userRoles.includes(role)) fail(400, "Choose a valid account role.");
-    filter.role = role;
-  }
-  const search = text(req.query.search, 100);
-  if (search) filter.$or = [{ name: literalSearch(search) }, { email: literalSearch(search) }];
-  res.json(await users.find(filter, { projection: userFields }).sort({ createdAt: -1 }).toArray());
+  res.json(await users.find({}, { projection: userFields }).sort({ createdAt: -1 }).toArray());
 });
 app.get("/api/admin/users/:id", async (req, res) => {
   const user = await users.findOne({ _id: userId(req.params.id) }, { projection: userFields });
@@ -408,13 +399,7 @@ app.patch("/api/admin/users/:id/block", async (req, res) => {
   res.json({ message: isBlocked ? "Account blocked." : "Account unblocked." });
 });
 app.get(["/api/admin/items", "/api/admin/menu"], async (req, res) => {
-  const filter = menuQuery(req.query);
-  const { status } = req.query;
-  if (status !== undefined) {
-    if (!statuses.includes(status)) fail(400, "Choose a valid menu status.");
-    filter.status = status;
-  }
-  res.json(await withVendor(await items.find(filter).sort({ createdAt: -1 }).toArray()));
+  res.json(await withVendor(await items.find({}).sort({ createdAt: -1 }).toArray()));
 });
 app.get(["/api/admin/items/:id", "/api/admin/menu/:id"], async (req, res) => {
   const item = await items.findOne({ _id: id(req.params.id) });
