@@ -1,9 +1,11 @@
 import express from "express";
 import 'dotenv/config';
+import { MongoClient } from 'mongodb';
+
 const app = express();
 const PORT = 8000;
 
-import { MongoClient } from 'mongodb';
+app.use(cors());
 
 const client = new MongoClient(process.env.MONGODB_URI);
 
