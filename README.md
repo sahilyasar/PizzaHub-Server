@@ -18,14 +18,14 @@ All Express routes below are under `/api`. Send JSON objects for `POST` and `PAT
 | Public | `GET /menu` |
 | Any signed-in role | `GET /menu/:id`, `GET/PATCH /profile`, `GET /overview` |
 | Customer | `GET/POST /customer/orders`, `GET /customer/orders/:id`, `PATCH /customer/orders/:id/cancel`, `GET /customer/favorites`, `PATCH /customer/favorites/:id` |
-| Vendor | `GET/POST /vendor/items`, `GET/PATCH/DELETE /vendor/items/:id`, `PATCH /vendor/items/:id/availability`, `GET /vendor/orders`, `PATCH /vendor/orders/:id`, `GET /vendor/subscription`, `POST /vendor/subscription/checkout`, `POST /vendor/subscription/cancel` |
+| Vendor | `GET/POST /vendor/items`, `GET/PATCH/DELETE /vendor/items/:id`, `PATCH /vendor/items/:id/availability`, `GET /vendor/orders`, `PATCH /vendor/orders/:id`, `GET /vendor/subscription`, `POST /vendor/subscription/checkout`, `POST /vendor/subscription/confirm`, `POST /vendor/subscription/cancel` |
 | Admin | `GET /admin/users`, `PATCH /admin/users/:id/block`, `GET /admin/items`, `PATCH/DELETE /admin/items/:id`, `GET /admin/transactions` |
 
 ### Stripe Premium
 
-Set `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID` (a **one-time** price), and `STRIPE_WEBHOOK_SECRET` in the Express environment to enable Checkout. Point Stripe at `POST /api/stripe/webhook` and subscribe to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, and `checkout.session.expired`. For local development, run `stripe listen --forward-to localhost:8000/api/stripe/webhook` and use the signing secret it prints.
+Set `STRIPE_SECRET_KEY` and `STRIPE_PRICE_ID` (a **one-time** price) in the Express environment to enable Stripe Checkout. When the vendor returns, the app calls `POST /api/vendor/subscription/confirm` with the Checkout Session ID. Express reads the session from Stripe and verifies that it was paid and belongs to that vendor. Sending `{}` checks the vendor's last Checkout, which the **Check payment** link uses. No webhook or Stripe CLI listener is needed.
 
-A verified, paid Checkout grants `PREMIUM_ACCESS_DAYS` days of access (default `30`, allowed range `1`–`365`). There is no automatic renewal. After access expires, the restaurant returns to Free and only its first three approved items remain active. Existing recurring accounts can still cancel renewal and, if any exist, should keep receiving `customer.subscription.updated` and `customer.subscription.deleted` events.
+A verified, paid Checkout grants `PREMIUM_ACCESS_DAYS` days of access (default `30`, allowed range `1`–`365`) once per session. There is no automatic renewal. After access expires, the restaurant returns to Free and only its first three approved items remain active. Existing recurring accounts can still cancel renewal.
 
 The dashboard overview returns `activityStart` and activity counts keyed by UTC date (`YYYY-MM-DD`). Dates with no activity are omitted; the client fills their counts with zero. Order details return status and timestamps. Subscription responses use the plan values `free` and `premium`.
 

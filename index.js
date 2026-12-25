@@ -20,7 +20,6 @@ const transactions = db.collection("transactions");
 
 // Stripe needs the raw request body before JSON parsing.
 const stripe = stripeRoutes(db, mongoClient, authOrigin, { fail, isPremium });
-app.post("/api/stripe/webhook", express.raw({ type: "application/json" }), stripe.webhook);
 app.use(express.json());
 
 const categories = [
@@ -77,8 +76,9 @@ async function verifyToken(req, res, next) {
   req.user = await users.findOne({ _id: new ObjectId(payload.sub) });
   if (!req.user) fail(401, "Account not found.");
   if (req.user.isBlocked) fail(403, "Your account is blocked.");
-    if (req.user.role === "vendor" && req.user.subscriptionPlan === "premium" && !req.user.stripeSubscriptionId && !isPremium(req.user)) {
-        await stripe.expirePasses(req.user._id);
+    if (req.user.role === "vendor" && req.user.subscriptionPlan === "premium" && !isPremium(req.user)) {
+        if (req.user.stripeSubscriptionId) await stripe.refreshLegacy(req.user);
+        else await stripe.expirePasses(req.user._id);
         req.user = await users.findOne({ _id: req.user._id });
         if (!req.user) fail(401, "Account not found.");
         if (req.user.isBlocked) fail(403, "Your account is blocked.");
@@ -364,11 +364,13 @@ app.get("/api/vendor/subscription", async (req, res) => {
     activeItems: await items.countDocuments({ ...active, vendorId: req.userId }),
     expiresAt: premium ? req.user.subscriptionExpiresAt : null,
     checkoutEnabled: stripe.enabled,
+        hasCheckout: Boolean(req.user.premiumCheckoutSessionId),
         accessDays: stripe.accessDays,
         renews: premium && Boolean(req.user.stripeSubscriptionId),
   });
 });
 app.post("/api/vendor/subscription/checkout", stripe.checkout);
+app.post("/api/vendor/subscription/confirm", stripe.confirm);
 app.post("/api/vendor/subscription/cancel", stripe.cancel);
 
 // Admin routes
