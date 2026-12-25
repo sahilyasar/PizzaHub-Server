@@ -77,6 +77,12 @@ async function verifyToken(req, res, next) {
   req.user = await users.findOne({ _id: new ObjectId(payload.sub) });
   if (!req.user) fail(401, "Account not found.");
   if (req.user.isBlocked) fail(403, "Your account is blocked.");
+    if (req.user.role === "vendor" && req.user.subscriptionPlan === "premium" && !req.user.stripeSubscriptionId && !isPremium(req.user)) {
+        await stripe.expirePasses(req.user._id);
+        req.user = await users.findOne({ _id: req.user._id });
+        if (!req.user) fail(401, "Account not found.");
+        if (req.user.isBlocked) fail(403, "Your account is blocked.");
+    }
   req.userId = String(req.user._id);
   next();
 }
@@ -149,6 +155,7 @@ app.get("/", (req, res) => {
 });
 
 app.get("/api/menu", async (req, res) => {
+    await stripe.expirePasses();
   const filter = { ...active };
   const search = text(req.query.search, 100);
   const category = text(req.query.category, 50);
@@ -192,6 +199,7 @@ app.use("/api/admin", only("admin"));
 
 // Item details and profile
 app.get("/api/menu/:id", async (req, res) => {
+    await stripe.expirePasses();
   const item = await items.findOne({ ...active, _id: mongoId(req.params.id) });
   if (!item) fail(404, "Menu item not found.");
   res.json((await withVendor([item]))[0]);
@@ -238,6 +246,7 @@ async function updateOrder(req, res, ownerField, status) {
 
 // Customer routes
 app.get("/api/customer/favorites", async (req, res) => {
+    await stripe.expirePasses();
   const saved = req.user.favoriteItemIds || [];
   const [menu, favorites] = await Promise.all([
     items.find(active).sort({ createdAt: -1 }).limit(100).toArray(),
@@ -274,6 +283,7 @@ app.post("/api/customer/orders", async (req, res) => {
   if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== deliveryDate || deliveryDate < today || !deliveryAddress) {
     fail(400, "Enter a valid delivery date and address.");
   }
+    await stripe.expirePasses();
   const orderId = await mongoClient.withSession((session) => session.withTransaction(async () => {
     // Serialize order creation for this customer so duplicate requests cannot both insert.
     await users.updateOne({ _id: req.user._id }, { $inc: { orderRevision: 1 } }, { session });
@@ -354,6 +364,8 @@ app.get("/api/vendor/subscription", async (req, res) => {
     activeItems: await items.countDocuments({ ...active, vendorId: req.userId }),
     expiresAt: premium ? req.user.subscriptionExpiresAt : null,
     checkoutEnabled: stripe.enabled,
+        accessDays: stripe.accessDays,
+        renews: premium && Boolean(req.user.stripeSubscriptionId),
   });
 });
 app.post("/api/vendor/subscription/checkout", stripe.checkout);

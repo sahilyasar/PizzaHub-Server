@@ -23,7 +23,9 @@ All Express routes below are under `/api`. Send JSON objects for `POST` and `PAT
 
 ### Stripe Premium
 
-Set `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID` (a recurring price), and `STRIPE_WEBHOOK_SECRET` in the Express environment to enable Checkout. Point Stripe at `POST /api/stripe/webhook` and subscribe to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`, `customer.subscription.updated`, and `customer.subscription.deleted`. Premium is activated after a signed, paid Checkout event. Cancelling renewal keeps access until the end of the billing period.
+Set `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID` (a **one-time** price), and `STRIPE_WEBHOOK_SECRET` in the Express environment to enable Checkout. Point Stripe at `POST /api/stripe/webhook` and subscribe to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, and `checkout.session.expired`. For local development, run `stripe listen --forward-to localhost:8000/api/stripe/webhook` and use the signing secret it prints.
+
+A verified, paid Checkout grants `PREMIUM_ACCESS_DAYS` days of access (default `30`, allowed range `1`–`365`). There is no automatic renewal. After access expires, the restaurant returns to Free and only its first three approved items remain active. Existing recurring accounts can still cancel renewal and, if any exist, should keep receiving `customer.subscription.updated` and `customer.subscription.deleted` events.
 
 The dashboard overview returns `activityStart` and activity counts keyed by UTC date (`YYYY-MM-DD`). Dates with no activity are omitted; the client fills their counts with zero. Order details return status and timestamps. Subscription responses use the plan values `free` and `premium`.
 
