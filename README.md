@@ -18,8 +18,8 @@ All Express routes below are under `/api`. Send JSON objects for `POST` and `PAT
 | Public | `GET /menu` |
 | Any signed-in role | `GET /menu/:id`, `GET/PATCH /profile`, `GET /overview` |
 | Customer | `GET/POST /customer/orders`, `GET /customer/orders/:id`, `PATCH /customer/orders/:id/cancel`, `GET /customer/favorites`, `PATCH /customer/favorites/:id` |
-| Vendor | `GET/POST /vendor/items`, `GET/PATCH/DELETE /vendor/items/:id`, `PATCH /vendor/items/:id/availability`, `GET /vendor/orders`, `GET/PATCH /vendor/orders/:id`, `GET /vendor/subscription`, `POST /vendor/subscription/checkout`, `POST /vendor/subscription/cancel` |
-| Admin | `GET /admin/users`, `GET /admin/users/:id`, `PATCH /admin/users/:id/block`, `GET /admin/items`, `GET/PATCH/DELETE /admin/items/:id`, `GET /admin/transactions` |
+| Vendor | `GET/POST /vendor/items`, `GET/PATCH/DELETE /vendor/items/:id`, `PATCH /vendor/items/:id/availability`, `GET /vendor/orders`, `PATCH /vendor/orders/:id`, `GET /vendor/subscription`, `POST /vendor/subscription/checkout`, `POST /vendor/subscription/cancel` |
+| Admin | `GET /admin/users`, `PATCH /admin/users/:id/block`, `GET /admin/items`, `PATCH/DELETE /admin/items/:id`, `GET /admin/transactions` |
 
 ### Stripe Premium
 
@@ -29,7 +29,7 @@ The dashboard overview returns `activityStart` and activity counts keyed by UTC 
 
 ### Search and sorting
 
-`GET /api/menu?search=margherita&location=Dhanmondi&sort=price-asc&page=1&limit=12` returns a page of approved, active items and an `X-Total-Count` header. `search` matches the item name, `location` matches the area or city, and `category` matches the stored category name. Sort by `price-asc`, `price-desc`, or `newest`. `featured=true` prioritizes restaurants with current Premium access and defaults to six items per page.
+`GET /api/menu?search=margherita&location=Dhanmondi&sort=price-asc` returns matching approved, active items. `search` matches the item name, `location` matches the area or city, and `category` matches the stored category name. Sort by `price-asc`, `price-desc`, or `newest`. `featured=true` returns up to six items and prioritizes restaurants with current Premium access.
 
 The admin dashboard searches and filters the user and menu lists in the browser.
 

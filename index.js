@@ -1,14 +1,13 @@
 import express from "express";
-import 'dotenv/config';
+import "dotenv/config";
 import { MongoClient, ObjectId } from "mongodb";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import cors from "cors";
 import { stripeRoutes } from "./payments.js";
 const app = express();
-const PORT = process.env.PORT || 8000;
 
 const authOrigin = new URL(process.env.BETTER_AUTH_URL || "http://localhost:3000").origin;
-app.use(cors({ origin: authOrigin, exposedHeaders: ["X-Total-Count"] }));
+app.use(cors({ origin: authOrigin }));
 
 // Database
 const mongoClient = new MongoClient(process.env.MONGODB_URI);
@@ -34,13 +33,9 @@ function fail(status, message) {
   throw Object.assign(new Error(message), { status });
 }
 
-function id(value) {
-  if (typeof value !== "string" || !ObjectId.isValid(value)) fail(400, "Invalid item or order ID.");
+function mongoId(value) {
+  if (typeof value !== "string" || !ObjectId.isValid(value)) fail(400, "Invalid ID.");
   return new ObjectId(value);
-}
-
-function userId(value) {
-  return ObjectId.isValid(value) ? { $in: [new ObjectId(value), value] } : value;
 }
 
 function text(value, max) {
@@ -53,12 +48,9 @@ function literalSearch(value) {
 
 function imageUrl(value, imgbbOnly = false) {
   if (typeof value !== "string" || value.length > 2048) return false;
-  try {
-    const url = new URL(value);
-    return imgbbOnly ? url.protocol === "https:" && url.hostname === "i.ibb.co" : ["http:", "https:"].includes(url.protocol);
-  } catch {
-    return false;
-  }
+  const url = URL.parse(value);
+  if (!url || !["http:", "https:"].includes(url.protocol)) return false;
+  return !imgbbOnly || url.origin === "https://i.ibb.co";
 }
 
 function isPremium(user) {
@@ -81,8 +73,8 @@ async function verifyToken(req, res, next) {
   } catch {
     fail(401, "Your session token is invalid or expired.");
   }
-  if (typeof payload.sub !== "string" || !payload.sub) fail(401, "Your session token is invalid.");
-  req.user = await users.findOne({ _id: userId(payload.sub) });
+  if (typeof payload.sub !== "string" || !ObjectId.isValid(payload.sub)) fail(401, "Your session token is invalid.");
+  req.user = await users.findOne({ _id: new ObjectId(payload.sub) });
   if (!req.user) fail(401, "Account not found.");
   if (req.user.isBlocked) fail(403, "Your account is blocked.");
   req.userId = String(req.user._id);
@@ -96,17 +88,19 @@ function only(role) {
   };
 }
 
-function readItem(body, currentImages = []) {
-  const itemName = text(body.itemName, 100);
-  const description = text(body.description, 1500);
-  const location = text(body.location, 100);
-  const price = typeof body.price === "number" || typeof body.price === "string" ? Number(body.price) : NaN;
-  const { category } = body;
+function readItem(body, current = {}) {
+  const fields = { ...current, ...body };
+  const itemName = text(fields.itemName, 100);
+  const description = text(fields.description, 1500);
+  const location = text(fields.location, 100);
+  const { category, price: rawPrice } = fields;
+  const price = typeof rawPrice === "number" || typeof rawPrice === "string" ? Number(rawPrice) : NaN;
   if (!itemName || !description || !location || !categories.includes(category) || !Number.isFinite(price) || price <= 0 || price > 100000) {
     fail(400, "Enter a name, category, description, location, and valid price.");
   }
-  const images = body.images ?? currentImages;
-  if (!Array.isArray(images) || images.length < 1 || images.length > 4 || (body.images != null && images.some((url) => !imageUrl(url, true)))) {
+  const images = body.images ?? current.images;
+  const validImages = Array.isArray(images) && images.length >= 1 && images.length <= 4;
+  if (!validImages || body.images?.some((url) => !imageUrl(url, true))) {
     fail(400, "Upload at least one menu image through ImgBB.");
   }
   return { itemName, category, description, location, price, images };
@@ -120,11 +114,11 @@ async function publishItem(filter, status, vendorCanChange = false) {
     if ((vendorCanChange || status === "inactive") && !["approved", "inactive"].includes(item.status)) {
       fail(409, "Only approved items can change availability.");
     }
-    const vendorId = userId(String(item.vendorId));
+    const vendorId = item.vendorId;
     const vendor = await users.findOneAndUpdate(
-      { _id: vendorId, role: "vendor" },
+      { _id: mongoId(vendorId), role: "vendor" },
       { $inc: { menuRevision: 1 } },
-      { session },
+      { session, projection: { subscriptionPlan: 1, subscriptionExpiresAt: 1 } },
     );
     if (!vendor) fail(404, "Restaurant account not found.");
     if (status === "approved" && !isPremium(vendor)) {
@@ -137,13 +131,14 @@ async function publishItem(filter, status, vendorCanChange = false) {
 
 async function withVendor(list) {
   if (!list.length) return list;
-  const ids = [...new Set(list.map((entry) => entry.vendorId).filter(Boolean).map(String))];
-  const vendors = await users.find({ _id: { $in: ids.flatMap((value) => ObjectId.isValid(value) ? [new ObjectId(value), value] : [value]) } }, {
+  const ids = [...new Set(list.map((entry) => entry.vendorId).filter((value) =>
+    typeof value === "string" && ObjectId.isValid(value)))];
+  const vendors = await users.find({ _id: { $in: ids.map(mongoId) } }, {
     projection: { name: 1, businessName: 1, subscriptionPlan: 1, subscriptionExpiresAt: 1 },
   }).toArray();
   const byId = new Map(vendors.map((vendor) => [String(vendor._id), vendor]));
   return list.map((entry) => {
-    const vendor = byId.get(String(entry.vendorId));
+    const vendor = byId.get(entry.vendorId);
     return { ...entry, vendorName: entry.vendorName || vendor?.businessName || vendor?.name || "Restaurant", premium: isPremium(vendor) };
   });
 }
@@ -164,36 +159,28 @@ app.get("/api/menu", async (req, res) => {
     filter.category = category;
   }
   if (location) filter.location = literalSearch(location);
-  const { sort, featured, page = "1", limit = featured === "true" ? "6" : "24" } = req.query;
-  if (sort !== undefined && !["price-asc", "price-desc", "newest"].includes(sort)) fail(400, "Choose a valid menu sort.");
-  if (typeof page !== "string" || typeof limit !== "string" || !/^[1-9]\d{0,3}$/.test(page) || !/^[1-9]\d?$|^100$/.test(limit)) {
-    fail(400, "Enter a valid page and a limit between 1 and 100.");
-  }
-  const sortBy = { createdAt: -1, _id: -1 };
-  const sortOrder = sort === "price-asc" ? { price: 1, ...sortBy } : sort === "price-desc" ? { price: -1, ...sortBy } : sortBy;
-  const offset = (Number(page) - 1) * Number(limit);
-  const count = await items.countDocuments(filter);
-  res.set("X-Total-Count", String(count));
+  const { sort = "newest", featured } = req.query;
+  if (!["price-asc", "price-desc", "newest"].includes(sort)) fail(400, "Choose a valid menu sort.");
+  const newest = { createdAt: -1, _id: -1 };
+  const menuSort = sort === "newest" ? newest : { price: sort === "price-asc" ? 1 : -1, ...newest };
   if (featured === "true") {
     const vendors = await users.find({ role: "vendor", subscriptionPlan: "premium", subscriptionExpiresAt: { $gt: new Date() } }, { projection: { _id: 1 } }).toArray();
-    const premiumIds = vendors.flatMap(({ _id }) => _id instanceof ObjectId ? [_id, String(_id)] : [_id]);
+    const premiumIds = vendors.map(({ _id }) => String(_id));
     const menu = await items.aggregate([
       { $match: filter },
       { $addFields: { featuredVendor: { $in: ["$vendorId", premiumIds] } } },
-      { $sort: { featuredVendor: -1, ...sortOrder } },
-      { $skip: offset },
-      { $limit: Number(limit) },
+      { $sort: { featuredVendor: -1, ...menuSort } },
+      { $limit: 6 },
       { $unset: "featuredVendor" },
     ]).toArray();
     return res.json(await withVendor(menu));
   }
-  const menu = await items.find(filter).sort(sortOrder).skip(offset).limit(Number(limit)).toArray();
+  const menu = await items.find(filter).sort(menuSort).toArray();
   res.json(await withVendor(menu));
 });
 
-// All routes below require a current account and a valid JWT.
-app.use("/api", verifyToken);
-app.use("/api", (req, res, next) => {
+// Protected APIs verify the account before validating the request body.
+app.use("/api", verifyToken, (req, res, next) => {
   if (["POST", "PATCH"].includes(req.method) && (!req.body || Array.isArray(req.body))) {
     fail(400, "Send a JSON object.");
   }
@@ -205,7 +192,7 @@ app.use("/api/admin", only("admin"));
 
 // Item details and profile
 app.get("/api/menu/:id", async (req, res) => {
-  const item = await items.findOne({ ...active, _id: id(req.params.id) });
+  const item = await items.findOne({ ...active, _id: mongoId(req.params.id) });
   if (!item) fail(404, "Menu item not found.");
   res.json((await withVendor([item]))[0]);
 });
@@ -237,12 +224,13 @@ app.patch("/api/profile", async (req, res) => {
 });
 
 async function updateOrder(req, res, ownerField, status) {
-  const filter = { _id: id(req.params.id), [ownerField]: userId(req.userId) };
-  const update = { $set: { status, updatedAt: new Date() } };
-  if (status !== "accepted") update.$unset = { activeKey: "" };
-  const result = await orders.updateOne({ ...filter, status: "pending" }, update);
+  const filter = { _id: mongoId(req.params.id), [ownerField]: req.userId };
+  const result = await orders.updateOne(
+    { ...filter, status: "pending" },
+    { $set: { status, updatedAt: new Date() } },
+  );
   if (!result.matchedCount) {
-    if (!await orders.findOne(filter)) fail(404, "Order not found.");
+    if (!await orders.findOne(filter, { projection: { _id: 1 } })) fail(404, "Order not found.");
     fail(409, "Only pending orders can be changed.");
   }
   res.json({ message: `Order ${status}.` });
@@ -259,7 +247,7 @@ app.get("/api/customer/favorites", async (req, res) => {
   res.json({ menu: enriched.slice(0, menu.length), favorites: enriched.slice(menu.length) });
 });
 app.patch("/api/customer/favorites/:id", async (req, res) => {
-  const itemId = id(req.params.id);
+  const itemId = mongoId(req.params.id);
   if (typeof req.body.saved !== "boolean") fail(400, "Choose whether to save this item.");
   if (req.body.saved && !await items.findOne({ _id: itemId, ...active })) fail(404, "Menu item not found.");
   await users.updateOne({ _id: req.user._id }, req.body.saved
@@ -269,15 +257,15 @@ app.patch("/api/customer/favorites/:id", async (req, res) => {
 });
 
 app.get("/api/customer/orders", async (req, res) => {
-  res.json(await withVendor(await orders.find({ customerId: userId(req.userId) }).sort({ createdAt: -1 }).toArray()));
+  res.json(await orders.find({ customerId: req.userId }).sort({ createdAt: -1 }).toArray());
 });
 app.get("/api/customer/orders/:id", async (req, res) => {
-  const order = await orders.findOne({ _id: id(req.params.id), customerId: userId(req.userId) });
+  const order = await orders.findOne({ _id: mongoId(req.params.id), customerId: req.userId });
   if (!order) fail(404, "Order not found.");
-  res.json((await withVendor([order]))[0]);
+  res.json(order);
 });
 app.post("/api/customer/orders", async (req, res) => {
-  const itemId = id(req.body.itemId);
+  const itemId = mongoId(req.body.itemId);
   const deliveryDate = typeof req.body.deliveryDate === "string" ? req.body.deliveryDate : "";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(deliveryDate)) fail(400, "Enter a valid delivery date.");
   const date = new Date(`${deliveryDate}T00:00:00Z`);
@@ -291,17 +279,17 @@ app.post("/api/customer/orders", async (req, res) => {
     await users.updateOne({ _id: req.user._id }, { $inc: { orderRevision: 1 } }, { session });
     const item = await items.findOne({ _id: itemId, ...active }, { session });
     if (!item) fail(404, "Menu item is no longer available.");
-    if (String(item.vendorId) === req.userId) fail(403, "You cannot order your own item.");
+    if (item.vendorId === req.userId) fail(403, "You cannot order your own item.");
     const duplicate = await orders.findOne({
-      customerId: userId(req.userId),
-      itemId: userId(String(itemId)),
+      customerId: req.userId,
+      itemId: String(itemId),
       deliveryDate,
       status: { $in: ["pending", "accepted"] },
-    }, { session });
+    }, { session, projection: { _id: 1 } });
     if (duplicate) fail(409, "You already have an active order for this item and date.");
-    const vendor = await users.findOne({ _id: userId(String(item.vendorId)) }, { session });
+    const vendor = await users.findOne({ _id: mongoId(item.vendorId) }, { session });
     const result = await orders.insertOne({
-      itemId: String(itemId), vendorId: String(item.vendorId), customerId: req.userId,
+      itemId: String(itemId), vendorId: item.vendorId, customerId: req.userId,
       itemName: item.itemName, image: item.images?.[0], price: item.price,
       vendorName: vendor?.businessName || vendor?.name || "Restaurant",
       customerName: req.user.name, customerEmail: req.user.email,
@@ -318,10 +306,10 @@ app.patch("/api/customer/orders/:id/cancel", async (req, res) => {
 
 // Vendor routes
 app.get("/api/vendor/items", async (req, res) => {
-  res.json(await items.find({ vendorId: userId(req.userId) }).sort({ createdAt: -1 }).toArray());
+  res.json(await items.find({ vendorId: req.userId }).sort({ createdAt: -1 }).toArray());
 });
 app.get("/api/vendor/items/:id", async (req, res) => {
-  const item = await items.findOne({ _id: id(req.params.id), vendorId: userId(req.userId) });
+  const item = await items.findOne({ _id: mongoId(req.params.id), vendorId: req.userId });
   if (!item) fail(404, "Menu item not found.");
   res.json(item);
 });
@@ -331,33 +319,28 @@ app.post("/api/vendor/items", async (req, res) => {
   res.status(201).json({ id: result.insertedId });
 });
 app.patch("/api/vendor/items/:id", async (req, res) => {
-  const filter = { _id: id(req.params.id), vendorId: userId(req.userId) };
+  const filter = { _id: mongoId(req.params.id), vendorId: req.userId };
   const item = await items.findOne(filter);
   if (!item) fail(404, "Menu item not found.");
   const result = await items.updateOne(filter, {
-    $set: { ...readItem({ ...item, ...req.body, images: req.body.images }, item.images), status: "pending", active: false },
+    $set: { ...readItem(req.body, item), status: "pending", active: false },
   });
   if (!result.matchedCount) fail(404, "Menu item not found.");
   res.json({ message: "Changes submitted for review." });
 });
 app.patch("/api/vendor/items/:id/availability", async (req, res) => {
   if (typeof req.body.active !== "boolean") fail(400, "Choose an availability status.");
-  await publishItem({ _id: id(req.params.id), vendorId: userId(req.userId) }, req.body.active ? "approved" : "inactive", true);
+  await publishItem({ _id: mongoId(req.params.id), vendorId: req.userId }, req.body.active ? "approved" : "inactive", true);
   res.json({ message: "Availability updated." });
 });
 app.delete("/api/vendor/items/:id", async (req, res) => {
-  const result = await items.deleteOne({ _id: id(req.params.id), vendorId: userId(req.userId) });
+  const result = await items.deleteOne({ _id: mongoId(req.params.id), vendorId: req.userId });
   if (!result.deletedCount) fail(404, "Menu item not found.");
   res.json({ message: "Menu item deleted." });
 });
 
 app.get("/api/vendor/orders", async (req, res) => {
-  res.json(await orders.find({ vendorId: userId(req.userId) }).sort({ createdAt: -1 }).toArray());
-});
-app.get("/api/vendor/orders/:id", async (req, res) => {
-  const order = await orders.findOne({ _id: id(req.params.id), vendorId: userId(req.userId) });
-  if (!order) fail(404, "Order not found.");
-  res.json(order);
+  res.json(await orders.find({ vendorId: req.userId }).sort({ createdAt: -1 }).toArray());
 });
 app.patch("/api/vendor/orders/:id", async (req, res) => {
   if (!["accepted", "rejected"].includes(req.body.status)) fail(400, "Choose Accept or Reject.");
@@ -368,7 +351,7 @@ app.get("/api/vendor/subscription", async (req, res) => {
   const premium = isPremium(req.user);
   res.json({
     plan: premium ? "premium" : "free",
-    activeItems: await items.countDocuments({ ...active, vendorId: userId(req.userId) }),
+    activeItems: await items.countDocuments({ ...active, vendorId: req.userId }),
     expiresAt: premium ? req.user.subscriptionExpiresAt : null,
     checkoutEnabled: stripe.enabled,
   });
@@ -380,16 +363,11 @@ app.post("/api/vendor/subscription/cancel", stripe.cancel);
 app.get("/api/admin/users", async (req, res) => {
   res.json(await users.find({}, { projection: userFields }).sort({ createdAt: -1 }).toArray());
 });
-app.get("/api/admin/users/:id", async (req, res) => {
-  const user = await users.findOne({ _id: userId(req.params.id) }, { projection: userFields });
-  if (!user) fail(404, "Account not found.");
-  res.json(user);
-});
 app.patch("/api/admin/users/:id/block", async (req, res) => {
   const { isBlocked } = req.body;
   if (typeof isBlocked !== "boolean") fail(400, "Choose whether to block the user.");
   const result = await users.updateOne(
-    { _id: userId(req.params.id), role: { $in: ["customer", "vendor"] } },
+    { _id: mongoId(req.params.id), role: { $in: ["customer", "vendor"] } },
     { $set: { isBlocked, updatedAt: new Date() } },
   );
   if (!result.matchedCount) fail(404, "Customer or vendor account not found.");
@@ -398,19 +376,14 @@ app.patch("/api/admin/users/:id/block", async (req, res) => {
 app.get("/api/admin/items", async (req, res) => {
   res.json(await withVendor(await items.find({}).sort({ createdAt: -1 }).toArray()));
 });
-app.get("/api/admin/items/:id", async (req, res) => {
-  const item = await items.findOne({ _id: id(req.params.id) });
-  if (!item) fail(404, "Menu item not found.");
-  res.json((await withVendor([item]))[0]);
-});
 app.patch("/api/admin/items/:id", async (req, res) => {
   const { status } = req.body;
   if (!["approved", "rejected", "inactive"].includes(status)) fail(400, "Choose an approval status.");
-  await publishItem({ _id: id(req.params.id) }, status);
+  await publishItem({ _id: mongoId(req.params.id) }, status);
   res.json({ message: `Item marked ${status}.` });
 });
 app.delete("/api/admin/items/:id", async (req, res) => {
-  const result = await items.deleteOne({ _id: id(req.params.id) });
+  const result = await items.deleteOne({ _id: mongoId(req.params.id) });
   if (!result.deletedCount) fail(404, "Menu item not found.");
   res.json({ message: "Menu item deleted." });
 });
@@ -420,6 +393,16 @@ app.get("/api/admin/transactions", async (req, res) => {
 });
 
 // Dashboard overview
+async function groupCounts(collection, field) {
+  const groups = await collection.aggregate([
+    { $group: { _id: `$${field}`, count: { $sum: 1 } } },
+  ]).toArray();
+  return {
+    total: groups.reduce((sum, group) => sum + group.count, 0),
+    counts: Object.fromEntries(groups.map(({ _id, count }) => [_id, count])),
+  };
+}
+
 app.get("/api/overview", async (req, res) => {
   const user = req.user;
   const week = new Date();
@@ -431,34 +414,50 @@ app.get("/api/overview", async (req, res) => {
     const counts = {};
     for (const { createdAt } of list) {
       const date = new Date(createdAt);
-      if (!Number.isFinite(date.getTime()) || date < week) continue;
+      if (!Number.isFinite(date.getTime())) continue;
       const key = date.toISOString().slice(0, 10);
-      if (key > today) continue;
-      counts[key] = (counts[key] ?? 0) + 1;
+      if (key >= activityStart && key <= today) counts[key] = (counts[key] ?? 0) + 1;
     }
     return counts;
   }
   if (user.role === "admin") {
-    const [all, vendors, customers, itemCount, pending, paid, recent, menuActivity, paymentActivity] = await Promise.all([
-      users.countDocuments(), users.countDocuments({ role: "vendor" }), users.countDocuments({ role: "customer" }),
-      items.countDocuments(), items.countDocuments({ status: "pending" }), transactions.countDocuments(),
+    const [accounts, menu, transactionCount, recent, menuActivity, paymentActivity] = await Promise.all([
+      groupCounts(users, "role"), groupCounts(items, "status"), transactions.countDocuments(),
       items.find({ status: "pending" }).sort({ createdAt: -1 }).limit(5).toArray(),
       items.find({ createdAt: { $gte: week } }, { projection: { _id: 0, createdAt: 1 } }).toArray(),
       transactions.find({ createdAt: { $gte: week } }, { projection: { _id: 0, createdAt: 1 } }).toArray(),
     ]);
-    return res.json({ stats: [all, vendors, customers, itemCount, pending, paid], recent: await withVendor(recent), activityStart, activity: countsByDay(menuActivity), secondActivity: countsByDay(paymentActivity) });
+    const stats = [
+      accounts.total, accounts.counts.vendor ?? 0, accounts.counts.customer ?? 0,
+      menu.total, menu.counts.pending ?? 0, transactionCount,
+    ];
+    return res.json({
+      stats, recent: await withVendor(recent), activityStart,
+      activity: countsByDay(menuActivity), secondActivity: countsByDay(paymentActivity),
+    });
   }
   if (!["customer", "vendor"].includes(user.role)) fail(403, "Dashboard access is not available.");
   const vendor = user.role === "vendor";
-  const own = vendor ? { vendorId: userId(req.userId) } : { customerId: userId(req.userId) };
-  const all = await orders.find(own).sort({ createdAt: -1 }).toArray();
-  const pending = all.filter((order) => order.status === "pending");
-  const accepted = all.filter((order) => order.status === "accepted");
-  let stats = [all.length, pending.length, accepted.length, all.filter((order) => order.status === "rejected").length];
-  if (vendor) {
-    stats = [await items.countDocuments(own), await items.countDocuments({ ...active, ...own }), pending.length, accepted.length];
+  const own = vendor ? { vendorId: req.userId } : { customerId: req.userId };
+  const projection = { itemName: 1, customerName: 1, deliveryDate: 1, createdAt: 1, status: 1 };
+  const history = await orders.find(own, { projection }).sort({ createdAt: -1 }).toArray();
+  const counts = { pending: 0, accepted: 0, rejected: 0 };
+  for (const { status } of history) {
+    if (Object.hasOwn(counts, status)) counts[status]++;
   }
-  res.json({ stats, recent: await withVendor(all.slice(0, 5)), activityStart, activity: countsByDay(all), plan: vendor ? (isPremium(user) ? "premium" : "free") : undefined, pending: pending[0] });
+  let stats = [history.length, counts.pending, counts.accepted, counts.rejected];
+  if (vendor) {
+    const [totalItems, activeItems] = await Promise.all([
+      items.countDocuments(own),
+      items.countDocuments({ ...active, ...own }),
+    ]);
+    stats = [totalItems, activeItems, counts.pending, counts.accepted];
+  }
+  res.json({
+    stats, recent: history.slice(0, 5), activityStart, activity: countsByDay(history),
+    plan: vendor ? (isPremium(user) ? "premium" : "free") : undefined,
+    pending: vendor ? undefined : history.find((order) => order.status === "pending"),
+  });
 });
 
 app.use("/api", (req, res) => res.status(404).json({ message: "API endpoint not found." }));
@@ -472,9 +471,8 @@ app.use((error, req, res, next) => {
 });
 
 if (!process.env.VERCEL) {
-  app.listen(PORT, () => {
-    console.log(`Server is running on port ${PORT}`);
-  });
+  const port = process.env.PORT || 8000;
+  app.listen(port, () => console.log(`Server is running on port ${port}`));
 }
 
 export default app;

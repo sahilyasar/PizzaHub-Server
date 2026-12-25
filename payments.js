@@ -50,13 +50,14 @@ export function stripeRoutes(db, client, clientOrigin, { fail, isPremium }) {
     if (["checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.expired"].includes(event.type)) {
       const checkout = event.data.object;
       const vendorId = checkout.client_reference_id;
-      if (!vendorId || checkout.mode !== "subscription") return res.json({ received: true });
+      if (checkout.mode !== "subscription") return res.json({ received: true });
+      if (typeof vendorId !== "string" || !ObjectId.isValid(vendorId)) return res.json({ received: true });
       const expired = event.type === "checkout.session.expired";
       if (!expired && checkout.payment_status !== "paid") return res.json({ received: true });
       const subscription = expired ? null : await stripe.subscriptions.retrieve(checkout.subscription);
-      const vendorIds = ObjectId.isValid(vendorId) ? [new ObjectId(vendorId), vendorId] : [vendorId];
-      const vendor = await users.findOne({ _id: { $in: vendorIds }, role: "vendor" });
-      if (!vendor || (subscription && subscription.metadata.vendorId !== vendorId)) return res.json({ received: true });
+      if (subscription && subscription.metadata.vendorId !== vendorId) return res.json({ received: true });
+      const vendorFilter = { _id: new ObjectId(vendorId), role: "vendor" };
+      if (!await users.findOne(vendorFilter, { projection: { _id: 1 } })) return res.json({ received: true });
 
       await client.withSession((session) => session.withTransaction(async () => {
         const record = {
@@ -64,13 +65,12 @@ export function stripeRoutes(db, client, clientOrigin, { fail, isPremium }) {
           stripeSessionId: checkout.id, stripeSubscriptionId: checkout.subscription,
           status: expired ? "expired" : "paid", createdAt: new Date(checkout.created * 1000),
         };
-        const saved = await transactions.findOne({ _id: checkout.id }, { session });
+        const saved = await transactions.findOne({ _id: checkout.id }, { session, projection: { status: 1 } });
         if (saved?.status === "paid") return;
         await transactions.updateOne({ _id: checkout.id }, { $set: record }, { upsert: true, session });
         const expiresAt = subscription && expiration(subscription);
         if (subscription?.status === "active" && expiresAt > new Date()) {
-          await users.updateOne({ _id: vendor._id, role: "vendor", $or: [
-            { subscriptionExpiresAt: { $exists: false } },
+          await users.updateOne({ ...vendorFilter, $or: [
             { subscriptionExpiresAt: null },
             { subscriptionExpiresAt: { $lte: expiresAt } },
           ] }, {
