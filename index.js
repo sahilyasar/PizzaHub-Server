@@ -202,7 +202,11 @@ app.get("/api/menu/:id", async (req, res) => {
     await stripe.expirePasses();
   const item = await items.findOne({ ...active, _id: mongoId(req.params.id) });
   if (!item) fail(404, "Menu item not found.");
-  res.json((await withVendor([item]))[0]);
+    const [details] = await withVendor([item]);
+    const saved = req.user.role === "customer" && Boolean(
+        req.user.favoriteItemIds?.some((id) => String(id) === String(item._id)),
+    );
+    res.json({ ...details, saved });
 });
 
 app.get("/api/profile", async (req, res) => {
