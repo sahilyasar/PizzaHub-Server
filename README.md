@@ -9,6 +9,14 @@ Express and MongoDB API for PizzaHub, a pizza ordering and delivery platform. Th
 3. Set `BETTER_AUTH_URL` in both apps to the client origin (e.g. `http://localhost:3000`). In the client, also set `BETTER_AUTH_SECRET`, `PIZZAHUB_SERVER_URL` (e.g. `http://localhost:8000`), and `IMGBB_API_KEY`. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` to enable Google sign-in. The server accepts `PORT` (default `8000`).
 4. Run `npm run dev` in both repositories. Use `npm start` to run the Express server without watch mode.
 
+## Deploy
+
+Use Node.js 24. On a Node.js web service, install with `npm ci` and start with `npm start`. The app uses the host's `PORT` when supplied. `npm test` checks JavaScript syntax.
+
+Set `MONGODB_URI` to the same production replica set or Atlas cluster as the client, and allow your hosts to connect to it. Set `BETTER_AUTH_URL` to the public HTTPS origin of the **Next.js site**, not the Express origin: it is used for CORS, JWT verification, and Stripe return links. Point the client's `PIZZAHUB_SERVER_URL` to the deployed Express origin.
+
+To enable Premium, add `STRIPE_SECRET_KEY` and its matching one-time `STRIPE_PRICE_ID` to the server host. Use test-mode values if you are only demonstrating the project.
+
 ## API
 
 All Express routes below are under `/api`. Send JSON objects for `POST` and `PATCH`; cancel an order with an empty object (`{}`). For image uploads, send multipart form data with the `image` field to the **Next.js** `POST /api/dashboard/upload` route. Submit the returned URL as the only entry in the `images` array when creating a menu item or replacing its image.
