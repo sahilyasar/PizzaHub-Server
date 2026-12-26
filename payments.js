@@ -1,11 +1,13 @@
 import Stripe from "stripe";
+import { ObjectId } from "mongodb";
 
 export function stripeRoutes(db, client, clientOrigin, { fail, isPremium }) {
   const secret = process.env.STRIPE_SECRET_KEY;
   const price = process.env.STRIPE_PRICE_ID;
+  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
   const configuredDays = Number(process.env.PREMIUM_ACCESS_DAYS);
   const accessDays = Number.isInteger(configuredDays) && configuredDays >= 1 && configuredDays <= 365 ? configuredDays : 30;
-  const enabled = Boolean(secret && price);
+  const enabled = Boolean(secret && price && webhookSecret);
   const stripe = secret ? new Stripe(secret, { timeout: 8000, maxNetworkRetries: 0 }) : null;
   const users = db.collection("user");
   const items = db.collection("menuItems");
@@ -24,7 +26,7 @@ export function stripeRoutes(db, client, clientOrigin, { fail, isPremium }) {
       const previous = await findCheckout(previousId);
       if (previous?.status === "open" && previous.url) return res.json({ url: previous.url });
       if (previous?.status === "complete" && !await transactions.findOne({ _id: previousId, status: "paid" })) {
-        fail(409, "Use Check payment to finish confirming your previous Checkout.");
+        fail(409, "Your previous payment is still being processed. Use Check payment to see its status.");
       }
     }
 
@@ -62,52 +64,75 @@ export function stripeRoutes(db, client, clientOrigin, { fail, isPremium }) {
   }
 
   async function confirm(req, res) {
-    if (!stripe) fail(503, "Stripe is not configured.");
-    const id = req.body?.sessionId ?? req.user.premiumCheckoutSessionId;
+    const lastSession = req.user.premiumCheckoutSessionId;
+    const id = req.body?.sessionId ?? lastSession;
     if (!id) fail(404, "There is no Checkout to verify.");
     if (typeof id !== "string" || !/^cs_(test|live)_[A-Za-z0-9]{1,200}$/.test(id)) {
       fail(400, "Invalid Checkout session.");
     }
 
-    const checkout = await findCheckout(id);
-    const days = Number(checkout?.metadata?.accessDays);
-    if (checkout?.client_reference_id !== req.userId || checkout.mode !== "payment"
-      || checkout.metadata?.purpose !== "pizzahub_premium"
+    const payment = await transactions.findOne({ _id: id, vendorId: req.userId, status: "paid" });
+    if (!payment) {
+      if (id !== lastSession) fail(404, "Checkout session not found.");
+      return res.status(202).json({ pending: true });
+    }
+
+    const vendor = await users.findOne({ _id: req.user._id, role: "vendor", isBlocked: { $ne: true } });
+    if (!vendor) fail(403, "Your account cannot check Premium status.");
+    res.json({ active: isPremium(vendor) });
+  }
+
+  async function webhook(req, res) {
+    if (!stripe || !webhookSecret) fail(503, "Stripe webhooks are not configured.");
+
+    let event;
+    try {
+      event = stripe.webhooks.constructEvent(req.body, req.get("Stripe-Signature"), webhookSecret);
+    } catch {
+      fail(400, "Invalid Stripe signature.");
+    }
+
+    if (!["checkout.session.completed", "checkout.session.async_payment_succeeded"].includes(event.type)) {
+      return res.json({ received: true });
+    }
+
+    const checkout = event.data.object;
+    const vendorId = checkout.client_reference_id;
+    const days = Number(checkout.metadata?.accessDays);
+    if (checkout.mode !== "payment" || checkout.metadata?.purpose !== "pizzahub_premium"
+      || checkout.status !== "complete" || checkout.payment_status !== "paid" || !(checkout.amount_total > 0)
+      || typeof vendorId !== "string" || !ObjectId.isValid(vendorId)
       || !Number.isInteger(days) || days < 1 || days > 365) {
-      fail(404, "Checkout session not found.");
-    }
-    if (checkout.status === "expired") fail(409, "This Checkout expired. You can start a new one.");
-    if (checkout.status !== "complete" || checkout.payment_status !== "paid" || !(checkout.amount_total > 0)) {
-      fail(409, "Stripe has not confirmed a payment for this Checkout yet.");
+      return res.json({ received: true });
     }
 
-    const vendorFilter = { _id: req.user._id, role: "vendor", isBlocked: { $ne: true } };
-    const active = await client.withSession((session) => session.withTransaction(async () => {
+    const vendorFilter = { _id: new ObjectId(vendorId), role: "vendor" };
+    await client.withSession((session) => session.withTransaction(async () => {
+      // The Checkout ID lets Stripe safely retry this event without extending access again.
+      const saved = await transactions.findOne({ _id: checkout.id }, { session });
+      if (saved?.status === "paid") return;
+
       const vendor = await users.findOne(vendorFilter, { session });
-      if (!vendor) fail(403, "Your account cannot activate Premium.");
+      if (!vendor) return;
+      if (vendor.isBlocked) fail(503, "Premium activation is pending for a blocked account.");
 
-      const saved = await transactions.findOne({ _id: id }, { session });
-      if (saved?.status === "paid") return isPremium(vendor);
-
-      // Lock the vendor row first so simultaneous confirmations cannot add access twice.
       const previousEnd = new Date(vendor.subscriptionExpiresAt).getTime() || 0;
       const end = new Date(Math.max(previousEnd, Date.now()) + days * 86400000);
       await users.updateOne(vendorFilter, {
         $set: { subscriptionPlan: "premium", subscriptionExpiresAt: end },
         $unset: { stripeSubscriptionId: "" },
       }, { session });
-      await transactions.updateOne({ _id: id }, { $set: {
-        vendorId: req.userId,
+      await transactions.updateOne({ _id: checkout.id }, { $set: {
+        vendorId,
         plan: "premium",
         amount: checkout.amount_total,
         currency: checkout.currency,
-        stripeSessionId: id,
+        stripeSessionId: checkout.id,
         status: "paid",
         createdAt: new Date(checkout.created * 1000),
       } }, { upsert: true, session });
-      return true;
     }));
-    res.json({ active });
+    res.json({ received: true });
   }
 
   async function cancel(req, res) {
@@ -161,5 +186,5 @@ export function stripeRoutes(db, client, clientOrigin, { fail, isPremium }) {
     }
   }
 
-  return { enabled, accessDays, checkout, confirm, cancel, expirePasses, refreshLegacy };
+  return { enabled, accessDays, checkout, confirm, webhook, cancel, expirePasses, refreshLegacy };
 }

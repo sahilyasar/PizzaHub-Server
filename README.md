@@ -15,7 +15,7 @@ Use Node.js 24. On a Node.js web service, install with `npm ci` and start with `
 
 Set `MONGODB_URI` to the same production replica set or Atlas cluster as the client, and allow your hosts to connect to it. Set `BETTER_AUTH_URL` to the public HTTPS origin of the **Next.js site**, not the Express origin: it is used for CORS, JWT verification, and Stripe return links. Point the client's `PIZZAHUB_SERVER_URL` to the deployed Express origin.
 
-To enable Premium, add `STRIPE_SECRET_KEY` and its matching one-time `STRIPE_PRICE_ID` to the server host. Use test-mode values if you are only demonstrating the project.
+To enable Premium, add `STRIPE_SECRET_KEY`, a matching one-time `STRIPE_PRICE_ID`, and the endpoint's `STRIPE_WEBHOOK_SECRET` to the server host. Use test-mode values if you are only demonstrating the project.
 
 ## API
 
@@ -28,12 +28,15 @@ All Express routes below are under `/api`. Send JSON objects for `POST` and `PAT
 | Customer | `GET/POST /customer/orders`, `GET /customer/orders/:id`, `PATCH /customer/orders/:id/cancel`, `GET /customer/favorites`, `PATCH /customer/favorites/:id` |
 | Vendor | `GET/POST /vendor/items`, `GET/PATCH/DELETE /vendor/items/:id`, `PATCH /vendor/items/:id/availability`, `GET /vendor/orders`, `PATCH /vendor/orders/:id`, `GET /vendor/subscription`, `POST /vendor/subscription/checkout`, `POST /vendor/subscription/confirm`, `POST /vendor/subscription/cancel` |
 | Admin | `GET /admin/users`, `PATCH /admin/users/:id/block`, `GET /admin/items`, `PATCH/DELETE /admin/items/:id`, `GET /admin/transactions` |
+| Stripe (signed) | `POST /stripe/webhook` |
 
 ### Stripe Premium
 
-Set `STRIPE_SECRET_KEY` and `STRIPE_PRICE_ID` (a **one-time** price) in the Express environment to enable Stripe Checkout. When the vendor returns, the app calls `POST /api/vendor/subscription/confirm` with the Checkout Session ID. Express reads the session from Stripe and verifies that it was paid and belongs to that vendor. Sending `{}` checks the vendor's last Checkout, which the **Check payment** link uses. No webhook or Stripe CLI listener is needed.
+In Stripe, create a webhook endpoint at `https://<express-host>/api/stripe/webhook` and subscribe to `checkout.session.completed` and `checkout.session.async_payment_succeeded`. Set `STRIPE_WEBHOOK_SECRET` to the signing secret for that endpoint. For local testing, run `stripe listen --events checkout.session.completed,checkout.session.async_payment_succeeded --forward-to localhost:8000/api/stripe/webhook` and use the signing secret printed by the CLI.
 
-A verified, paid Checkout grants `PREMIUM_ACCESS_DAYS` days of access (default `30`, allowed range `1`–`365`) once per session. There is no automatic renewal. After access expires, the restaurant returns to Free and only its first three approved items remain active. Existing recurring accounts can still cancel renewal.
+Only a signed, paid Checkout event grants `PREMIUM_ACCESS_DAYS` days of access (default `30`, allowed range `1`–`365`) once per session. The return page checks the stored payment using `POST /api/vendor/subscription/confirm`; sending `{}` checks the vendor's last Checkout. If Stripe hasn't delivered the event yet, the page shows a pending state.
+
+There is no automatic renewal. After access expires, the restaurant returns to Free and only its first three approved items remain active. Existing recurring accounts can still cancel renewal.
 
 The dashboard overview returns `activityStart` and activity counts keyed by UTC date (`YYYY-MM-DD`). Dates with no activity are omitted; the client fills their counts with zero. Order details return status and timestamps. Subscription responses use the plan values `free` and `premium`.
 

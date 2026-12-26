@@ -20,6 +20,7 @@ const transactions = db.collection("transactions");
 
 // Stripe needs the raw request body before JSON parsing.
 const stripe = stripeRoutes(db, mongoClient, authOrigin, { fail, isPremium });
+app.post("/api/stripe/webhook", express.raw({ type: "application/json" }), stripe.webhook);
 app.use(express.json());
 
 const categories = [
