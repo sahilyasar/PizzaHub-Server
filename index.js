@@ -105,9 +105,9 @@ function readItem(body, current = {}) {
     fail(400, "Enter a name, category, description, location, and valid price.");
   }
   const images = body.images ?? current.images;
-  const validImages = Array.isArray(images) && images.length >= 1 && images.length <= 4;
-  if (!validImages || body.images?.some((url) => !imageUrl(url, true))) {
-    fail(400, "Upload at least one menu image through ImgBB.");
+    if (!Array.isArray(images) || !images.length) fail(400, "Choose an image for this menu item.");
+    if (body.images != null && (images.length !== 1 || !imageUrl(images[0], true))) {
+        fail(400, "Upload one valid image for this menu item.");
   }
   return { itemName, category, description, location, price, images };
 }

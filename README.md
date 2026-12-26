@@ -11,7 +11,7 @@ Express and MongoDB API for PizzaHub, a pizza ordering and delivery platform. Th
 
 ## API
 
-All Express routes below are under `/api`. Send JSON objects for `POST` and `PATCH`; cancel an order with an empty object (`{}`). For image uploads, send multipart form data with the `image` field to the **Next.js** `POST /api/dashboard/upload` route. Use the returned URLs in the `images` array when submitting menu items.
+All Express routes below are under `/api`. Send JSON objects for `POST` and `PATCH`; cancel an order with an empty object (`{}`). For image uploads, send multipart form data with the `image` field to the **Next.js** `POST /api/dashboard/upload` route. Submit the returned URL as the only entry in the `images` array when creating a menu item or replacing its image.
 
 | Access | Routes |
 | --- | --- |
